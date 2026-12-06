@@ -225,9 +225,11 @@ _do_redirect()
 	fi
 
 	config_get configpath $CONFIGURATION configpath "/etc/AdGuardHome.yaml"
+	[ ! -s "$configpath" ] && cp -f /usr/share/AdGuardHome/AdGuardHome_template.yaml "$configpath"
+	config_get httpport $CONFIGURATION httpport 3000
+	normalize_web_listen "$configpath" "$httpport"
 	AdGuardHome_PORT="$(config_editor "dns.port" "" "$configpath" "1")"
 
-	[ ! -s "$configpath" ] && cp -f /usr/share/AdGuardHome/AdGuardHome_template.yaml "$configpath"
 	[ -z "$AdGuardHome_PORT" ] && AdGuardHome_PORT="0"
 
 	config_get redirect "$section" redirect "none"
@@ -347,6 +349,69 @@ config_editor()
 	fi
 }
 
+# AdGuard Home 1.0+ 已移除/忽略 -p/--port，Web 端口必须写入 http.address。
+# 这里同步 UCI httpport，同时清理旧版顶层 bind_host/bind_port 字段。
+normalize_web_listen()
+{
+	local cfg="$1"
+	local port="$2"
+	local host="0.0.0.0"
+	local tmp
+
+	[ -f "$cfg" ] || return 0
+	case "$port" in
+		''|*[!0-9]*) return 0 ;;
+	esac
+	[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 0
+
+	if grep -qE '^bind_host:[[:space:]]*' "$cfg" 2>/dev/null; then
+		host="$(awk -F: '/^bind_host:[[:space:]]*/ { gsub(/[[:space:]]/,"",$2); print $2; exit }' "$cfg" | tr -d '"')"
+		[ -z "$host" ] && host="0.0.0.0"
+	fi
+
+	tmp="${cfg}.adg-tmp"
+	awk -v want_port="$port" '
+		BEGIN { in_http=0 }
+		/^bind_host:[[:space:]]*/ { next }
+		/^bind_port:[[:space:]]*/ { next }
+		/^beta_bind_port:[[:space:]]*/ { next }
+		/^web_session_ttl:[[:space:]]*/ { next }
+		/^http:[[:space:]]*$/ { in_http=1; print; next }
+		in_http && /^[^[:space:]]/ { in_http=0 }
+		in_http && /^[[:space:]]+address:/ {
+			val=$0
+			sub(/^[^:]*:[[:space:]]*/, "", val)
+			gsub(/["]/, "", val)
+			if (match(val, /:[0-9]+$/)) {
+				host=substr(val, 1, RSTART - 1)
+			} else if (val != "") {
+				host=val
+			}
+			print "  address: \"" host ":" want_port "\""
+			next
+		}
+		{ print }
+	' "$cfg" > "$tmp" && mv "$tmp" "$cfg"
+
+	if ! grep -qE '^[[:space:]]+address:' "$cfg" 2>/dev/null; then
+		awk -v host="$host" -v want_port="$port" '
+			/^http:[[:space:]]*$/ && !inserted {
+				print
+				print "  address: \"" host ":" want_port "\""
+				inserted=1
+				next
+			}
+			{ print }
+			END {
+				if (!inserted) {
+					print "http:"
+					print "  address: \"" host ":" want_port "\""
+				}
+			}
+		' "$cfg" > "$tmp" && mv "$tmp" "$cfg"
+	fi
+}
+
 boot_service() {
 	rm -f /var/run/AdGserverdis >/dev/null 2>&1
 	config_load "${CONFIGURATION}"
@@ -415,6 +480,9 @@ start_service() {
 	config_get hashpass $CONFIGURATION hashpass ""
 	config_get configpath $CONFIGURATION configpath "/etc/AdGuardHome.yaml"
 
+	# 新安装时先放置 v1.0+ 模板，避免后续写入密码或启动时才发现配置缺失。
+	[ ! -s "$configpath" ] && cp -f /usr/share/AdGuardHome/AdGuardHome_template.yaml "$configpath"
+
 	if [ -n "$hashpass" ]; then
 		config_editor "users.password" "$hashpass" "$configpath"
 		uci set "$CONFIGURATION"."$CONFIGURATION".hashpass=""
@@ -448,6 +516,9 @@ start_service() {
 		restore
 	fi
 
+	config_get httpport $CONFIGURATION httpport 3000
+	normalize_web_listen "$configpath" "$httpport"
+
 	local cwdfs
 	cwdfs="$(get_filesystem "$workdir")"
 	echo "AdGuardHome: workdir is on $cwdfs filesystem"
@@ -466,9 +537,8 @@ start_service() {
 	config_get binpath $CONFIGURATION binpath "/usr/bin/AdGuardHome"
 	mkdir -p "${binpath%/*}"
 
-	ADDITIONAL_ARGS="-c $configpath -w $workdir"
-	config_get httpport $CONFIGURATION httpport 3000
-	ADDITIONAL_ARGS="$ADDITIONAL_ARGS -p $httpport"
+	# v1.0+ 已移除 -p/--port；Web 端口由 normalize_web_listen 写入 http.address。
+	ADDITIONAL_ARGS="-c $configpath -w $workdir --no-check-update"
 
 	config_get upprotect $CONFIGURATION upprotect ""
 	if [ -n "$upprotect" ]; then

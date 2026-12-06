@@ -291,6 +291,11 @@ update_core(){
 	fi
 
 	chmod 755 "$downloadbin"
+	if ! "$downloadbin" --version >/dev/null 2>&1; then
+		echo "错误：下载的二进制文件无法执行，已保留旧版本"
+		cleanup 1
+	fi
+
 	echo "下载完成，如已配置 upx 则进行压缩..."
 	apply_upx "$downloadbin"
 
@@ -298,10 +303,49 @@ update_core(){
 	/etc/init.d/AdGuardHome stop nobackup 2>/dev/null
 
 	echo "正在安装新二进制文件..."
+	local backupbin="${binpath}.bak"
+	[ -f "$binpath" ] && cp -f "$binpath" "$backupbin" 2>/dev/null
 	rm -f "$binpath" 2>/dev/null
 	mv -f "$downloadbin" "$binpath" 2>/dev/null
-	[ $? -ne 0 ] && { echo "mv 失败 - 磁盘空间不足？"; cleanup 1; }
+	if [ $? -ne 0 ]; then
+		echo "mv 失败 - 磁盘空间不足？"
+		[ -f "$backupbin" ] && mv -f "$backupbin" "$binpath" 2>/dev/null
+		cleanup 1
+	fi
 	chmod 755 "$binpath"
+
+	if ! "$binpath" --version >/dev/null 2>&1; then
+		echo "错误：新二进制版本检查失败，正在恢复旧版本"
+		rm -f "$binpath"
+		[ -f "$backupbin" ] && mv -f "$backupbin" "$binpath" 2>/dev/null
+		chmod 755 "$binpath" 2>/dev/null
+		cleanup 1
+	fi
+
+	# 安装后先做配置检查；失败则回滚二进制，避免服务直接起不来。
+	local cfg_path work_dir cfg_backup
+	cfg_path="$(uci get AdGuardHome.AdGuardHome.configpath 2>/dev/null)"
+	work_dir="$(uci get AdGuardHome.AdGuardHome.workdir 2>/dev/null)"
+	cfg_backup="${cfg_path}.adg-bak"
+	if [ -n "$cfg_path" ] && [ -f "$cfg_path" ]; then
+		cp -f "$cfg_path" "$cfg_backup" 2>/dev/null
+		if [ -n "$work_dir" ] && [ -d "$work_dir" ]; then
+			"$binpath" -c "$cfg_path" -w "$work_dir" --check-config >/tmp/AdGuardHome_check.log 2>&1
+		else
+			"$binpath" -c "$cfg_path" --check-config >/tmp/AdGuardHome_check.log 2>&1
+		fi
+		if [ $? -ne 0 ]; then
+			echo "错误：新核心配置检查失败，正在恢复旧版本和配置；详见 /tmp/AdGuardHome_check.log"
+			rm -f "$binpath"
+			[ -f "$backupbin" ] && mv -f "$backupbin" "$binpath" 2>/dev/null
+			chmod 755 "$binpath" 2>/dev/null
+			[ -f "$cfg_backup" ] && cp -f "$cfg_backup" "$cfg_path" 2>/dev/null
+			rm -f "$cfg_backup"
+			cleanup 1
+		fi
+	fi
+	rm -f "$backupbin"
+	[ -n "$cfg_backup" ] && rm -f "$cfg_backup"
 
 	rm -rf "/tmp/AdGuardHomeupdate" 2>/dev/null
 

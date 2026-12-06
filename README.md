@@ -15,6 +15,13 @@
 | OpenWrt 19.07 | 兼容（jail 字段回退为 TextValue） |
 | OpenWrt 18.06 | 基本兼容（DynamicList 自动回退） |
 
+### AdGuard Home 核心版本
+
+- 已适配 AdGuard Home `v1.0.x`（验证基线：`v1.0.1`）。
+- `v1.0` 起旧的 `-p/--port` 启动参数被移除/忽略，管理端口改为写入 `http.address`；本插件会在启动前把 LuCI 中的管理端口同步到 YAML。
+- 新安装默认配置使用 `schema_version: 35`；从旧版升级时，AdGuard Home 会自动迁移现有 YAML，升级前仍建议备份 `/etc/AdGuardHome.yaml` 和工作目录。
+- 若使用旧版核心（`v0.107.x`），本插件仍保留兼容路径。
+
 ## 截图
 
 ### 概览

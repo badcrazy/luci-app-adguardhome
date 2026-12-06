@@ -36,7 +36,8 @@ o.cfgvalue = function()
 	return service_running() and "1" or "0"
 end
 
-o = s:option(Value, "httpport", translate("Browser management port"))
+o = s:option(Value, "httpport", translate("Browser management port"),
+	translate("AdGuard Home 1.0+ 已移除 -p 参数；保存并重启服务后会同步写入 http.address。"))
 o.placeholder = "3000"
 o.default = "3000"
 o.datatype = "port"
