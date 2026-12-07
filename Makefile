@@ -8,31 +8,22 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-adguardhome
 PKG_MAINTAINER:=kenzok8
 PKG_VERSION:=1.0
-PKG_RELEASE:=10
+PKG_RELEASE:=11
 
 LUCI_TITLE:=LuCI app for AdGuardHome
 LUCI_PKGARCH:=all
-LUCI_DEPENDS:=+ca-certs +curl +wget-ssl +PACKAGE_$(PKG_NAME)_INCLUDE_binary:adguardhome
+# UI-only package: the AdGuardHome core binary is NOT built into the firmware.
+# It is downloaded at runtime by /usr/share/AdGuardHome/update_core.sh, so we
+# must not depend on the feeds 'adguardhome' binary package (which the CI diy
+# script removes). A conditional dependency here made the package scanner warn
+# "dependency on 'adguardhome', which does not exist" and could fail the build
+# if the removed INCLUDE_binary option were enabled.
+LUCI_DEPENDS:=+ca-certs +curl +wget-ssl
 # luci-compat only exists in ucode-based LuCI (24.10+)
 ifneq ($(wildcard $(TOPDIR)/feeds/luci/luci-compat/Makefile),)
   LUCI_DEPENDS+= +luci-compat
 endif
 LUCI_DESCRIPTION:=LuCI support for AdGuardHome
-
-define Package/$(PKG_NAME)/config
-config PACKAGE_$(PKG_NAME)_INCLUDE_binary
-	bool "Include Binary File"
-	default n
-	help
-	  When enabled, also pulls in the adguardhome binary package.
-	  Disabled by default to avoid init.d/config name conflict with
-	  the adguardhome package (uses lowercase init.d/adguardhome,
-	  while this LuCI app uses /etc/init.d/AdGuardHome). The LuCI
-	  app downloads the binary at runtime, so the package dependency
-	  is only needed for offline / sysupgrade scenarios.
-endef
-
-PKG_CONFIG_DEPENDS:= CONFIG_PACKAGE_$(PKG_NAME)_INCLUDE_binary
 
 define Package/luci-app-adguardhome/conffiles
 /usr/share/AdGuardHome/links.txt
